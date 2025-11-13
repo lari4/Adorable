@@ -192,3 +192,108 @@ export const morphTool = (fs: FreestyleDevServerFilesystem) =>
 - Требует переменную окружения `MORPH_API_KEY`
 
 ---
+
+## 3. Конфигурация Модели и Агента (Model & Agent Configuration)
+
+Эта секция описывает конфигурационные файлы, которые определяют, какие AI модели используются и как настроен агент.
+
+### 3.1 Конфигурация AI Модели
+
+**Местоположение:** `src/lib/model.ts`
+
+**Назначение:** Определяет основную AI модель Anthropic, используемую для генерации ответов. Этот файл экспортирует предварительно настроенный экземпляр модели.
+
+**Основные характеристики:**
+- Модель: Claude 4 Sonnet (20250514)
+- Провайдер: Anthropic через @ai-sdk/anthropic
+
+**Код:**
+
+```typescript
+import { anthropic } from "@ai-sdk/anthropic";
+
+export const ANTHROPIC_MODEL = anthropic("claude-4-sonnet-20250514");
+```
+
+**Примечание:** Эта модель определена, но фактически BuilderAgent использует другую модель (см. следующую секцию).
+
+---
+
+### 3.2 Конфигурация BuilderAgent
+
+**Местоположение:** `src/mastra/agents/builder.ts`
+
+**Назначение:** Создает и настраивает основного AI агента приложения - BuilderAgent. Этот файл объединяет системный промт, модель, память и инструменты в единый агент.
+
+**Компоненты конфигурации:**
+
+#### Memory Configuration (Конфигурация Памяти)
+- **Тип:** PostgreSQL-backed memory с векторными embeddings
+- **Хранилище:** PostgresStore
+- **Векторная БД:** PgVector
+- **Настройки:**
+  - `lastMessages: 1000` - хранит последние 1000 сообщений
+  - `semanticRecall: false` - семантический поиск отключен
+  - `generateTitle: true` - автогенерация заголовков тредов
+
+#### Agent Configuration (Конфигурация Агента)
+- **Имя:** BuilderAgent
+- **Модель:** claude-3-7-sonnet-20250219 (Claude 3.7 Sonnet)
+- **Инструкции:** SYSTEM_MESSAGE из `src/lib/system.ts`
+- **Инструменты:**
+  - `update_todo_list`: todoTool для управления задачами
+
+**Код:**
+
+```typescript
+import { SYSTEM_MESSAGE } from "@/lib/system";
+import { anthropic } from "@ai-sdk/anthropic";
+import { Agent } from "@mastra/core/agent";
+import { Memory } from "@mastra/memory";
+import { PostgresStore, PgVector } from "@mastra/pg";
+import { todoTool } from "@/tools/todo-tool";
+
+export const memory = new Memory({
+  options: {
+    lastMessages: 1000,
+    semanticRecall: false,
+    threads: {
+      generateTitle: true,
+    },
+  },
+  vector: new PgVector({
+    connectionString: process.env.DATABASE_URL!,
+  }),
+  storage: new PostgresStore({
+    connectionString: process.env.DATABASE_URL!,
+  }),
+  processors: [],
+});
+
+export const builderAgent = new Agent({
+  name: "BuilderAgent",
+  model: anthropic("claude-3-7-sonnet-20250219"),
+  instructions: SYSTEM_MESSAGE,
+  memory,
+  tools: {
+    update_todo_list: todoTool,
+  },
+});
+```
+
+**Ключевые особенности:**
+- Использует Claude 3.7 Sonnet вместо Claude 4 Sonnet из model.ts
+- Память персистентная с поддержкой векторных embeddings
+- Только один встроенный инструмент (update_todo_list)
+- Дополнительные инструменты (morph, freestyle toolsets) регистрируются динамически в runtime
+
+**Переменные окружения:**
+- `DATABASE_URL` - строка подключения к PostgreSQL (обязательная)
+
+**Связанные файлы:**
+- `src/lib/system.ts` - источник системного промта
+- `src/tools/todo-tool.ts` - определение todoTool
+- `src/lib/internal/ai-service.ts` - использует builderAgent для отправки сообщений
+- `src/lib/index.ts` - экспортирует builderAgent для внешнего использования
+
+---
