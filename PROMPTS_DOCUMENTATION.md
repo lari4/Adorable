@@ -297,3 +297,344 @@ export const builderAgent = new Agent({
 - `src/lib/index.ts` - экспортирует builderAgent для внешнего использования
 
 ---
+
+## 4. UI Примеры Промтов (User-Facing Example Prompts)
+
+Эта секция описывает примеры промтов, которые видят пользователи в интерфейсе приложения. Они служат для демонстрации возможностей и помощи пользователям в формулировании собственных запросов.
+
+### 4.1 Примеры Кнопок на Главной Странице
+
+**Местоположение:** `src/app/page.tsx`
+
+**Назначение:** Предоставляет пользователям готовые примеры промтов через кнопки на главной странице. При нажатии на кнопку соответствующий промт автоматически вставляется в поле ввода.
+
+**Компонент:** `Examples` функция в page.tsx использует `ExampleButton` компонент
+
+**Примеры промтов:**
+
+#### Пример 1: Dog Food Marketplace
+```typescript
+<ExampleButton
+  text="Dog Food Marketplace"
+  promptText="Build a dog food marketplace where users can browse and purchase premium dog food."
+  onClick={(text) => {
+    setPrompt(text);
+  }}
+/>
+```
+
+**Назначение:** Демонстрирует создание e-commerce приложения (маркетплейс)
+**Тип приложения:** B2C E-commerce
+
+#### Пример 2: Personal Website
+```typescript
+<ExampleButton
+  text="Personal Website"
+  promptText="Create a personal website with portfolio, blog, and contact sections."
+  onClick={(text) => {
+    setPrompt(text);
+  }}
+/>
+```
+
+**Назначение:** Демонстрирует создание персонального сайта-портфолио
+**Тип приложения:** Landing Page / Portfolio
+
+#### Пример 3: Burrito B2B SaaS
+```typescript
+<ExampleButton
+  text="Burrito B2B SaaS"
+  promptText="Build a B2B SaaS for burrito shops to manage inventory, orders, and delivery logistics."
+  onClick={(text) => {
+    setPrompt(text);
+  }}
+/>
+```
+
+**Назначение:** Демонстрирует создание сложного B2B SaaS приложения с бизнес-логикой
+**Тип приложения:** B2B SaaS
+
+**Связанные файлы:**
+- `src/components/ExampleButton.tsx` - компонент кнопки примера
+
+---
+
+### 4.2 Placeholder Анимация Ввода
+
+**Местоположение:** `src/components/prompt-input.tsx`
+
+**Назначение:** Показывает анимированные примеры промтов в placeholder поля ввода. Использует typing animation для циклического отображения различных идей приложений.
+
+**Компонент:** `PromptInputTextareaWithTypingAnimation`
+
+**Примеры промтов (cycling placeholders):**
+
+```typescript
+const exampleIdeas = [
+  "a dog food marketplace",
+  "a personal portfolio website for my mother's bakery",
+  "a B2B SaaS for burrito shops to sell burritos",
+  "a social network for coders to find grass to touch",
+];
+
+const { displayText } = useTypingAnimation({
+  texts: exampleIdeas,
+  baseText: "I want to build",
+  typingSpeed: 100,
+  erasingSpeed: 50,
+  pauseDuration: 2000,
+  initialDelay: 500,
+});
+```
+
+**Формат:** Каждый пример добавляется к базовому тексту "I want to build"
+
+#### Пример 1
+```
+I want to build a dog food marketplace
+```
+
+#### Пример 2
+```
+I want to build a personal portfolio website for my mother's bakery
+```
+
+#### Пример 3
+```
+I want to build a B2B SaaS for burrito shops to sell burritos
+```
+
+#### Пример 4
+```
+I want to build a social network for coders to find grass to touch
+```
+
+**Параметры анимации:**
+- `typingSpeed: 100ms` - скорость печати символов
+- `erasingSpeed: 50ms` - скорость удаления символов
+- `pauseDuration: 2000ms` - пауза перед началом удаления
+- `initialDelay: 500ms` - задержка перед началом анимации
+
+**Назначение примеров:**
+- Показывают разнообразие типов приложений (marketplace, portfolio, SaaS, social network)
+- Демонстрируют различный уровень сложности запросов
+- Добавляют humor элемент (пример 4 с "find grass to touch")
+- Помогают пользователям сформулировать свой собственный запрос
+
+**Связанные файлы:**
+- `src/hooks/typing-animation.ts` - хук для typing animation
+- `src/components/ui/prompt-input.tsx` - базовый компонент prompt input
+
+---
+
+## 5. Сервисные и API Промты (Service & API Documentation)
+
+### 5.1 AIService Documentation Prompts
+
+**Местоположение:** `src/lib/internal/ai-service.ts`
+
+**Назначение:** Содержит встроенную документацию в виде JSDoc комментариев, которые служат как примеры использования (usage prompts) для разработчиков.
+
+**Основной метод:** `sendMessage()`
+
+**Пример использования из документации:**
+
+```typescript
+/**
+ * Send a message to the AI and get a stream response
+ *
+ * This is the main method developers should use for AI interactions.
+ * It handles all the complex setup (MCP client, toolsets, memory, streaming)
+ * and returns a clean response object with just the stream.
+ *
+ * All message list management and MCP client lifecycle is handled internally.
+ *
+ * @param agent - The Mastra agent to use for AI interactions
+ * @param appId - The application ID
+ * @param mcpUrl - The MCP server URL
+ * @param message - The message to send to the AI
+ * @param options - Optional configuration for the AI interaction
+ * @returns Promise<AIResponse> - Contains only the stream for UI consumption
+ *
+ * @example
+ * ```typescript
+ * import { builderAgent } from "@/mastra/agents/builder";
+ *
+ * const response = await AIService.sendMessage(builderAgent, appId, mcpUrl, {
+ *   id: crypto.randomUUID(),
+ *   parts: [{ type: "text", text: "Build me a todo app" }],
+ *   role: "user"
+ * });
+ *
+ * // Use the stream for UI - that's all you need!
+ * const uiStream = response.stream.toUIMessageStreamResponse();
+ * ```
+ */
+```
+
+**Назначение этого промта-примера:**
+- Показывает разработчикам правильный способ отправки сообщений к AI
+- Демонстрирует формат входных данных
+- Объясняет упрощенный API дизайн (только stream в ответе)
+
+**Конфигурация стриминга:**
+- `maxSteps: 100` - максимум шагов выполнения
+- `maxRetries: 0` - повторные попытки отключены
+- `maxOutputTokens: 64000` - максимум токенов в ответе
+
+---
+
+### 5.2 Stream Manager Configuration
+
+**Местоположение:** `src/lib/internal/stream-manager.ts`
+
+**Назначение:** Управляет жизненным циклом AI стримов и их конфигурацией.
+
+**Основная функция:** `sendMessageWithStreaming()`
+
+**Конфигурация:**
+```typescript
+const aiResponse = await AIService.sendMessage(
+  agent,
+  appId,
+  mcpUrl,
+  fs,
+  message,
+  {
+    threadId: appId,
+    resourceId: appId,
+    maxSteps: 100,
+    maxRetries: 0,
+    maxOutputTokens: 64000,
+    async onChunk() {
+      if (Date.now() - lastKeepAlive > 5000) {
+        lastKeepAlive = Date.now();
+        await updateKeepAlive(appId);
+      }
+    },
+    async onStepFinish(_step) {
+      if (shouldAbort) {
+        await handleStreamLifecycle(appId, "error");
+        controller.abort("Aborted stream after step finish");
+        const messages = await AIService.getUnsavedMessages(appId);
+        await AIService.saveMessagesToMemory(agent, appId, messages);
+      }
+    },
+    onError: async (error) => {
+      console.error("Stream error in manager:", error);
+      await handleStreamLifecycle(appId, "error");
+    },
+    onFinish: async () => {
+      await handleStreamLifecycle(appId, "finish");
+    },
+    abortSignal: controller.signal,
+  }
+);
+```
+
+**Ключевые особенности:**
+- Keep-alive механизм каждые 5 секунд
+- Обработка прерываний с сохранением несохраненных сообщений
+- Lifecycle management (start, finish, error)
+- Поддержка abort сигналов
+
+---
+
+## 6. Динамические Инструменты (Dynamic Tool Integration)
+
+### 6.1 MCP Toolsets (Model Context Protocol)
+
+**Местоположение:** Регистрируются в `src/lib/internal/ai-service.ts`
+
+**Назначение:** Динамически загружаемые toolsets из MCP сервера, предоставляющие доступ к функциям dev server (чтение файлов, запись, выполнение команд и т.д.)
+
+**Регистрация:**
+```typescript
+const mcp = new MCPClient({
+  id: crypto.randomUUID(),
+  servers: {
+    dev_server: {
+      url: new URL(mcpUrl),
+    },
+  },
+});
+
+const freestyleToolsets = await mcp.getToolsets();
+
+const stream = await agent.stream([], {
+  // ...
+  toolsets: {
+    ...(process.env.MORPH_API_KEY
+      ? {
+          morph: {
+            edit_file: morphTool(fs),
+          },
+        }
+      : {}),
+    ...freestyleToolsets,
+  },
+  // ...
+});
+```
+
+**Типы инструментов:**
+- **morph toolset:** редактирование файлов (если `MORPH_API_KEY` установлен)
+- **freestyle toolsets:** инструменты от MCP сервера (файловые операции, команды, и т.д.)
+
+---
+
+## Итоговая Архитектура Промтов
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    PROMPTS HIERARCHY                     │
+├─────────────────────────────────────────────────────────┤
+│                                                          │
+│  1. SYSTEM_MESSAGE (Core Instructions)                  │
+│     └─> Определяет поведение BuilderAgent               │
+│                                                          │
+│  2. Tool Prompts (Tool Descriptions)                     │
+│     ├─> update_todo_list: управление задачами           │
+│     └─> edit_file: редактирование файлов через Morph    │
+│                                                          │
+│  3. Agent Configuration                                  │
+│     ├─> Model: claude-3-7-sonnet-20250219               │
+│     ├─> Instructions: SYSTEM_MESSAGE                     │
+│     ├─> Memory: PostgreSQL + PgVector                    │
+│     └─> Tools: todoTool + dynamic toolsets               │
+│                                                          │
+│  4. UI Example Prompts (User Guidance)                   │
+│     ├─> Example Buttons: 3 готовых примера              │
+│     └─> Placeholder Animation: 4 cycling примера         │
+│                                                          │
+│  5. Dynamic Toolsets (Runtime)                           │
+│     ├─> MCP Toolsets (от dev server)                    │
+│     └─> Morph Toolset (если MORPH_API_KEY)              │
+│                                                          │
+└─────────────────────────────────────────────────────────┘
+```
+
+## Переменные Окружения
+
+Все промты и конфигурации зависят от следующих переменных окружения:
+
+- `DATABASE_URL` - PostgreSQL connection string (обязательная)
+- `MORPH_API_KEY` - API ключ для Morph API (опциональная, для edit_file tool)
+
+---
+
+## Заключение
+
+Приложение Adorable использует многоуровневую систему промтов:
+
+1. **Системный промт** определяет общее поведение агента
+2. **Промты инструментов** определяют правила использования конкретных функций
+3. **Конфигурация агента** связывает все компоненты воедино
+4. **UI примеры** помогают пользователям формулировать запросы
+5. **Динамические toolsets** расширяют возможности агента в runtime
+
+Вся система построена вокруг концепции AI app builder, который пошагово создает приложения, начиная с UI placeholder и постепенно добавляя функциональность.
+
+---
+
+*Документация создана: 2025-11-13*
