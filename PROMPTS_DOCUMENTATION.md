@@ -71,3 +71,124 @@ NextJS tips:
 - `docs/forking.md` - документация о том, как кастомизировать этот промт
 
 ---
+
+## 2. Промты Инструментов (Tool Prompts)
+
+Промты инструментов определяют, как AI агент должен использовать доступные ему инструменты. Эти промты встроены в описание (description) каждого инструмента и автоматически предоставляются модели при вызове инструмента.
+
+### 2.1 Todo List Tool Prompt
+
+**Местоположение:** `src/tools/todo-tool.ts`
+
+**Назначение:** Определяет, как агент должен использовать инструмент управления списком задач (todo list). Этот инструмент помогает агенту отслеживать прогресс выполнения запросов пользователя и структурировать свою работу.
+
+**Основные функции:**
+- Отслеживание задач для выполнения пользовательских запросов
+- Обновление списка после завершения каждой задачи
+- Управление релевантностью задач
+- Сброс списка при переключении на новый запрос пользователя
+- Разбиение сложной логики на множественные задачи
+
+**Ключевые особенности:**
+- Обновление todo списка после завершения каждого элемента
+- Удаление нерелевантных задач
+- Полная очистка и перезапуск списка при новых запросах
+- Использование множественных todo для сложной логики
+
+**Промт:**
+
+```typescript
+export const todoTool = createTool({
+  id: "update_todo_list",
+  description:
+    "Use the update todo list tool to keep track of the tasks you need to do to accomplish the user's request. You should should update the todo list each time you complete an item. You can remove tasks from the todo list, but only if they are no longer relevant or you've finished the user's request completely and they are asking for something else. Make sure to update the todo list each time the user asks you do something new. If they're asking for something new, you should probably just clear the whole todo list and start over with new items. For complex logic, use multiple todos to ensure you get it all right rather than just a single todo for implementing all logic.",
+  inputSchema: z.object({
+    items: z.array(
+      z.object({
+        description: z.string(),
+        completed: z.boolean(),
+      })
+    ),
+  }),
+  execute: async ({}) => {
+    return {};
+  },
+});
+```
+
+**Схема входных данных:**
+- `items`: массив объектов задач
+  - `description`: строка с описанием задачи
+  - `completed`: булево значение статуса выполнения
+
+**Связанные файлы:**
+- `src/mastra/agents/builder.ts` - регистрирует todoTool в BuilderAgent
+
+---
+
+### 2.2 Morph Edit File Tool Prompt
+
+**Местоположение:** `src/tools/morph-tool.ts`
+
+**Назначение:** Определяет, как агент должен использовать инструмент редактирования файлов через Morph API. Этот инструмент использует менее интеллектуальную модель для быстрого применения точечных изменений в коде, поэтому промт содержит детальные инструкции о том, как правильно форматировать запросы на редактирование.
+
+**Основные функции:**
+- Редактирование существующих файлов с минимальным дублированием кода
+- Использование специального маркера `// ... existing code ...` для обозначения неизменного кода
+- Предоставление достаточного контекста для однозначной идентификации места редактирования
+- Обработка множественных изменений в одном вызове
+- Удаление секций кода с четким контекстом
+
+**Ключевые особенности:**
+- Использование менее интеллектуальной модели (morph-v3-large) для применения изменений
+- Минимизация повторения неизмененного кода
+- Использование маркера `// ... existing code ...` между изменениями
+- Предоставление достаточного контекста вокруг изменяемых строк
+- Обязательное использование маркера при пропуске существующего кода
+- Поддержка множественных изменений в одном вызове
+
+**Промт:**
+
+```typescript
+export const morphTool = (fs: FreestyleDevServerFilesystem) =>
+  createTool({
+    id: "edit_file",
+    description:
+      "Use this tool to make an edit to an existing file.\n\nThis will be read by a less intelligent model, which will quickly apply the edit. You should make it clear what the edit is, while also minimizing the unchanged code you write.\nWhen writing the edit, you should specify each edit in sequence, with the special comment // ... existing code ... to represent unchanged code in between edited lines.\n\nFor example:\n\n// ... existing code ...\nFIRST_EDIT\n// ... existing code ...\nSECOND_EDIT\n// ... existing code ...\nTHIRD_EDIT\n// ... existing code ...\n\nYou should still bias towards repeating as few lines of the original file as possible to convey the change.\nBut, each edit should contain sufficient context of unchanged lines around the code you're editing to resolve ambiguity.\nDO NOT omit spans of pre-existing code (or comments) without using the // ... existing code ... comment to indicate its absence. If you omit the existing code comment, the model may inadvertently delete these lines.\nIf you plan on deleting a section, you must provide context before and after to delete it. If the initial code is ```code \\n Block 1 \\n Block 2 \\n Block 3 \\n code```, and you want to remove Block 2, you would output ```// ... existing code ... \\n Block 1 \\n  Block 3 \\n // ... existing code ...```.\nMake sure it is clear what the edit should be, and where it should be applied.\nMake edits to a file in a single edit_file call instead of multiple edit_file calls to the same file. The apply model can handle many distinct edits at once.",
+    inputSchema: z.object({
+      target_file: z.string().describe("The target file to modify."),
+      instructions: z
+        .string()
+        .describe(
+          "A single sentence instruction describing what you are going to do for the sketched edit. This is used to assist the less intelligent model in applying the edit. Use the first person to describe what you are going to do. Use it to disambiguate uncertainty in the edit."
+        ),
+      code_edit: z
+        .string()
+        .describe(
+          "Specify ONLY the precise lines of code that you wish to edit. NEVER specify or write out unchanged code. Instead, represent all unchanged code using the comment of the language you're editing in - example: // ... existing code ..."
+        ),
+    }),
+    execute: async ({
+      context: { target_file, instructions, code_edit: editSnippet },
+    }) => {
+      // ... implementation details ...
+    },
+  });
+```
+
+**Схема входных данных:**
+- `target_file`: путь к файлу для изменения
+- `instructions`: однострочная инструкция в первом лице о том, что будет сделано
+- `code_edit`: только изменяемые строки с маркерами `// ... existing code ...`
+
+**Внутренняя работа:**
+- Читает исходный файл через FileSystem API
+- Отправляет запрос к Morph API (morph-v3-large model)
+- Формат запроса: `<instruction>...</instruction><code>...</code><update>...</update>`
+- Записывает результат обратно в файл
+
+**Связанные файлы:**
+- `src/lib/internal/ai-service.ts` - регистрирует morphTool в toolsets при наличии MORPH_API_KEY
+- Требует переменную окружения `MORPH_API_KEY`
+
+---
