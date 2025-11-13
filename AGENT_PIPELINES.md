@@ -785,4 +785,552 @@ const chat = useChatSafe({
 
 ---
 
+## 3. AI Agent Execution Pipeline (Внутренняя Работа Агента)
+
+**Местоположение:** `src/lib/internal/ai-service.ts`, `src/lib/internal/stream-manager.ts`
+
+**Назначение:** Детальный процесс выполнения AI агента от получения сообщения до генерации ответа с использованием инструментов.
+
+**Входные данные:**
+- `agent`: BuilderAgent instance
+- `appId`: ID приложения (threadId/resourceId)
+- `mcpUrl`: URL MCP сервера
+- `fs`: FreestyleDevServerFilesystem
+- `message`: UIMessage от пользователя
+
+**Выходные данные:**
+- Streaming AI response с tool calls и результатами
+
+### Схема Pipeline
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                   AI AGENT EXECUTION PIPELINE                            │
+└─────────────────────────────────────────────────────────────────────────┘
+
+sendMessageWithStreaming() called
+    │
+    ├─> agent: builderAgent
+    ├─> appId
+    ├─> mcpUrl
+    ├─> fs
+    └─> message: UIMessage
+         │
+         ▼
+┌──────────────────────────────────────────┐
+│  1. Setup Abort Controller               │
+│     new AbortController()                │
+└──────────────────────────────────────────┘
+         │
+         ├─> controller.signal
+         │
+         ▼
+┌──────────────────────────────────────────┐
+│  2. Setup Abort Callback (Redis)         │
+│     redis.subscribe(`events:${appId}`)   │
+└──────────────────────────────────────────┘
+         │
+         └─> shouldAbort flag
+              │
+              ▼
+┌──────────────────────────────────────────┐
+│  3. Call AIService.sendMessage()         │
+└──────────────────────────────────────────┘
+         │
+         ▼
+    ┌────────────────────────────────────┐
+    │  3.1. Create MCP Client            │
+    │       new MCPClient({ servers })   │
+    └────────────────────────────────────┘
+         │
+         ├─> servers: { dev_server: { url: mcpUrl } }
+         │
+         ▼
+    ┌────────────────────────────────────┐
+    │  3.2. Get MCP Toolsets             │
+    │       mcp.getToolsets()            │
+    └────────────────────────────────────┘
+         │
+         ├─> freestyleToolsets:
+         │   {
+         │     freestyle__git: { ... },
+         │     freestyle__npm: { ... },
+         │     freestyle__fs: { read_file, write_file, ... },
+         │     freestyle__exec: { ... }
+         │   }
+         │
+         ▼
+    ┌────────────────────────────────────┐
+    │  3.3. Save User Message to Memory  │
+    │       memory.saveMessages()        │
+    └────────────────────────────────────┘
+         │
+         └─> Сохранение в PostgreSQL:
+             {
+               content: message.parts,
+               role: "user",
+               threadId: appId,
+               resourceId: appId,
+               createdAt: new Date()
+             }
+              │
+              ▼
+    ┌────────────────────────────────────┐
+    │  3.4. Create MessageList           │
+    │       new MessageList()            │
+    └────────────────────────────────────┘
+         │
+         ├─> resourceId: appId
+         ├─> threadId: appId
+         │
+         ▼
+    ┌────────────────────────────────────┐
+    │  3.5. Start Agent Stream           │
+    │       agent.stream()               │
+    └────────────────────────────────────┘
+         │
+         ├─> Configuration:
+         │   {
+         │     threadId: appId,
+         │     resourceId: appId,
+         │     maxSteps: 100,
+         │     maxRetries: 0,
+         │     maxOutputTokens: 64000,
+         │     toolsets: { morph, ...freestyleToolsets },
+         │     onChunk: () => {...},
+         │     onStepFinish: (step) => {...},
+         │     onError: (error) => {...},
+         │     onFinish: () => {...},
+         │     abortSignal: controller.signal
+         │   }
+         │
+         └─> Agent начинает обработку
+              │
+              ▼
+         ┌─────────────────────────────────────┐
+         │  AGENT PROCESSING LOOP              │
+         │  (до maxSteps=100 или завершения)   │
+         └─────────────────────────────────────┘
+              │
+              ▼
+      ┌──────────────────────────────────────┐
+      │  Step 1: Load Memory Context         │
+      │  agent.getMemory()                   │
+      └──────────────────────────────────────┘
+              │
+              ├─> Загрузка из PostgreSQL:
+              │   - Последние 1000 сообщений
+              │   - threadId: appId
+              │   - Сортировка по createdAt
+              │
+              ▼
+      ┌──────────────────────────────────────┐
+      │  Step 2: Prepare Prompt              │
+      │  Combine: SYSTEM_MESSAGE + Memory    │
+      │           + Current User Message     │
+      └──────────────────────────────────────┘
+              │
+              ├─> Full Prompt:
+              │   [
+              │     { role: "system", content: SYSTEM_MESSAGE },
+              │     { role: "user", content: "Build a marketplace..." },
+              │     { role: "assistant", content: "I'll help..." },
+              │     ...
+              │     { role: "user", content: <current message> }
+              │   ]
+              │
+              ▼
+      ┌──────────────────────────────────────┐
+      │  Step 3: Send to Claude API          │
+      │  anthropic.messages.stream()         │
+      └──────────────────────────────────────┘
+              │
+              ├─> Model: claude-3-7-sonnet-20250219
+              ├─> Messages: полный контекст
+              ├─> Tools: все доступные инструменты
+              ├─> Max Tokens: 64000
+              │
+              ▼
+      ┌──────────────────────────────────────┐
+      │  Step 4: Claude Processes Request    │
+      └──────────────────────────────────────┘
+              │
+              ├─ Thinking (internal)
+              ├─ Deciding on actions
+              └─ Generating response
+                   │
+                   ▼
+            ┌─────────────┬─────────────┐
+            │             │             │
+            ▼             ▼             ▼
+      Text Response   Tool Call    Finish
+            │             │             │
+            │             │             └──> onFinish()
+            │             │                   └─> Save messages
+            │             │                   └─> Disconnect MCP
+            │             │                   └─> Return stream
+            │             │
+            │             ▼
+            │   ┌────────────────────────────┐
+            │   │  TOOL EXECUTION            │
+            │   │  (см. Tool Execution       │
+            │   │   Pipeline)                │
+            │   └────────────────────────────┘
+            │             │
+            │             └─> Tool Result
+            │                  │
+            ▼                  ▼
+      ┌─────────────────────────────────────┐
+      │  Step 5: Stream Chunk Processing    │
+      │  onChunk() callback                 │
+      └─────────────────────────────────────┘
+            │
+            ├─> Update keep-alive (every 5s)
+            ├─> Stream to client
+            │
+            ▼
+      ┌─────────────────────────────────────┐
+      │  Step 6: After Each Step             │
+      │  onStepFinish() callback            │
+      └─────────────────────────────────────┘
+            │
+            ├─> messageList.add(messages)
+            ├─> Check shouldAbort flag
+            │   └─ if true:
+            │       ├─> controller.abort()
+            │       ├─> Save unsaved messages
+            │       └─> handleStreamLifecycle("error")
+            │
+            └─> Continue to next step or finish
+                 │
+                 └──> Loop back to Step 2 if more steps needed
+```
+
+### Детальное Описание Компонентов
+
+#### 1. MCP Client Setup
+```typescript
+const mcp = new MCPClient({
+  id: crypto.randomUUID(),
+  servers: {
+    dev_server: {
+      url: new URL(mcpUrl),
+    },
+  },
+});
+
+const freestyleToolsets = await mcp.getToolsets();
+```
+
+**MCP (Model Context Protocol):**
+- Протокол для предоставления инструментов AI агенту
+- Динамическая загрузка toolsets от dev server
+- Изоляция через ephemeral URLs
+
+**Freestyle Toolsets включают:**
+
+1. **freestyle__fs (File System):**
+   - `read_file`: чтение файлов из репозитория
+   - `write_file`: создание/изменение файлов
+   - `list_directory`: просмотр содержимого директорий
+   - `delete_file`: удаление файлов
+
+2. **freestyle__git:**
+   - `git_status`: статус репозитория
+   - `git_diff`: просмотр изменений
+   - `git_commit`: создание коммитов
+   - `git_log`: история коммитов
+
+3. **freestyle__npm:**
+   - `npm_install`: установка зависимостей
+   - `npm_run`: запуск npm scripts
+   - `npm_lint`: проверка линтинга
+
+4. **freestyle__exec:**
+   - `execute_command`: выполнение shell команд в dev server
+
+---
+
+#### 2. Toolsets Configuration
+```typescript
+toolsets: {
+  ...(process.env.MORPH_API_KEY
+    ? {
+        morph: {
+          edit_file: morphTool(fs),
+        },
+      }
+    : {}),
+  ...freestyleToolsets,
+}
+```
+
+**Комбинированные Toolsets:**
+- **morph:** edit_file (если MORPH_API_KEY установлен)
+- **freestyle__*:** все MCP toolsets
+
+**Выбор инструмента:**
+Claude сам решает, какой инструмент использовать на основе:
+- Описания инструмента (description)
+- Текущей задачи
+- Контекста разговора
+
+---
+
+#### 3. Memory Context Loading
+
+**Загрузка из PostgreSQL:**
+```typescript
+const memory = await agent.getMemory();
+// Автоматически загружает последние 1000 сообщений
+// для threadId = appId
+```
+
+**Структура сообщения в памяти:**
+```typescript
+{
+  id: string,
+  content: {
+    parts: MessagePart[],
+    format: number
+  },
+  role: "user" | "assistant" | "system",
+  createdAt: Date,
+  threadId: string,
+  resourceId: string,
+  type: "text"
+}
+```
+
+**Использование:**
+- Поддержка контекста разговора
+- Понимание предыдущих действий
+- Coherent multi-turn conversation
+
+---
+
+#### 4. Agent Processing Configuration
+
+```typescript
+{
+  threadId: appId,           // ID треда для memory
+  resourceId: appId,         // ID ресурса
+  maxSteps: 100,             // Максимум шагов (iterations)
+  maxRetries: 0,             // Нет автоматических retry
+  maxOutputTokens: 64000,    // Максимум токенов в ответе
+
+  async onChunk() {
+    // Вызывается на каждом chunk данных
+    // Keep-alive update каждые 5 секунд
+  },
+
+  async onStepFinish(step) {
+    // Вызывается после каждого шага агента
+    // step.response.messages содержит новые сообщения
+    messageList.add(step.response.messages, "response");
+
+    // Проверка abort
+    if (shouldAbort) {
+      controller.abort();
+      await saveMessagesToMemory();
+    }
+  },
+
+  onError: async (error) {
+    // Очистка при ошибке
+    await mcp.disconnect();
+    await handleStreamLifecycle(appId, "error");
+  },
+
+  onFinish: async () {
+    // Очистка при успешном завершении
+    await mcp.disconnect();
+    await handleStreamLifecycle(appId, "finish");
+  },
+
+  abortSignal: controller.signal
+}
+```
+
+---
+
+#### 5. Agent Step Cycle
+
+**Один шаг агента включает:**
+
+1. **Подготовка промта:**
+   - SYSTEM_MESSAGE + Memory + Current Message
+
+2. **Отправка к Claude:**
+   - Модель анализирует запрос
+   - Решает, нужны ли tool calls
+
+3. **Генерация ответа:**
+   - Текст для пользователя
+   - ИЛИ tool call(s)
+
+4. **Выполнение tools (если нужно):**
+   - Вызов соответствующих инструментов
+   - Получение результатов
+
+5. **Обработка результатов:**
+   - Сохранение в messageList
+   - Проверка abort signal
+
+6. **Решение о продолжении:**
+   - Если task finished → finish
+   - Если нужны еще шаги → loop
+   - Если достигнут maxSteps → stop
+
+**Типичный сценарий (пример):**
+
+```
+Step 1:
+  User: "Build a dog food marketplace"
+  Agent: [Thinking] → Tool Call: update_todo_list
+         Items: ["Create home page", "Add product catalog", ...]
+
+Step 2:
+  Tool Result: {} (success)
+  Agent: [Thinking] → Tool Call: write_file
+         File: /template/app/page.tsx
+         Content: <placeholder homepage>
+
+Step 3:
+  Tool Result: {} (success)
+  Agent: Text Response: "I've created a placeholder homepage..."
+         + Tool Call: update_todo_list (mark first item complete)
+
+Step 4:
+  Tool Result: {} (success)
+  Agent: [Thinking] → Tool Call: write_file
+         File: /template/app/products/page.tsx
+         Content: <products page>
+
+... (continues until task complete or maxSteps)
+```
+
+---
+
+### Используемые Промты в Каждом Шаге
+
+#### System Prompt (каждый шаг)
+```
+SYSTEM_MESSAGE: "You are an AI app builder..."
+```
+
+#### Memory Context (каждый шаг)
+```
+Последние 1000 сообщений из PostgreSQL
+Включая:
+- Предыдущие user messages
+- Предыдущие assistant responses
+- Предыдущие tool calls и results
+```
+
+#### Tool Descriptions (при выборе tool)
+```
+update_todo_list: "Use the update todo list tool to keep track..."
+edit_file: "Use this tool to make an edit to an existing file..."
+read_file: "Read a file from the repository..."
+write_file: "Write a new file to the repository..."
+... (все остальные tools)
+```
+
+---
+
+### Message Flow Example
+
+**Пример полного цикла:**
+
+```
+═══════════════════════════════════════════════════════════════
+Iteration 1: Initial Request
+═══════════════════════════════════════════════════════════════
+
+→ TO CLAUDE:
+  System: "You are an AI app builder..."
+  User: "Build a dog food marketplace"
+
+← FROM CLAUDE:
+  Thinking: "I need to start by creating a placeholder homepage..."
+  Tool Call: update_todo_list({
+    items: [
+      { description: "Create placeholder homepage", completed: false },
+      { description: "Build product catalog UI", completed: false },
+      { description: "Add shopping cart", completed: false },
+      ...
+    ]
+  })
+
+→ TOOL EXECUTION:
+  Tool: update_todo_list
+  Result: {} (success, no return value)
+
+═══════════════════════════════════════════════════════════════
+Iteration 2: After Todo Created
+═══════════════════════════════════════════════════════════════
+
+→ TO CLAUDE:
+  System: "You are an AI app builder..."
+  User: "Build a dog food marketplace"
+  Assistant: [tool call: update_todo_list]
+  Tool Result: {}
+
+← FROM CLAUDE:
+  Text: "I'll start building your dog food marketplace..."
+  Tool Call: write_file({
+    path: "/template/app/page.tsx",
+    content: "..." // placeholder homepage code
+  })
+
+→ TOOL EXECUTION:
+  Tool: freestyle__fs.write_file
+  Result: { success: true }
+
+═══════════════════════════════════════════════════════════════
+Iteration 3: After Homepage Created
+═══════════════════════════════════════════════════════════════
+
+→ TO CLAUDE:
+  System: "You are an AI app builder..."
+  [Previous context...]
+  Tool Result: { success: true }
+
+← FROM CLAUDE:
+  Text: "I've created a placeholder homepage. Now I'll..."
+  Tool Call: write_file({
+    path: "/template/app/products/page.tsx",
+    content: "..." // products page code
+  })
+
+... и так далее до завершения задачи
+```
+
+---
+
+### Performance & Optimization
+
+**Streaming:**
+- Chunks отправляются клиенту немедленно
+- Нет ожидания полного ответа
+- User видит прогресс в real-time
+
+**Keep-Alive:**
+- Update каждые 5 секунд вместо каждого chunk
+- Снижение нагрузки на Redis
+- TTL 15 секунд с автоматическим обновлением
+
+**Abort Handling:**
+- Graceful shutdown с сохранением прогресса
+- Несохраненные сообщения сохраняются в memory
+- Cleanup всех resources (MCP client, streams)
+
+**Memory Optimization:**
+- Последние 1000 сообщений (не все)
+- Semantic recall отключен для производительности
+- Vector embeddings готовы, но не используются
+
+---
+
 *Pipeline создан: 2025-11-13*
