@@ -1333,4 +1333,627 @@ Iteration 3: After Homepage Created
 
 ---
 
-*Pipeline создан: 2025-11-13*
+## 4. Tool Execution Pipeline (Выполнение Инструментов)
+
+**Назначение:** Детальный процесс выполнения инструментов (tools) агентом.
+
+**Типы инструментов:**
+1. **Built-in Tools:** update_todo_list
+2. **Morph Tool:** edit_file (опциональный)
+3. **MCP Tools:** freestyle__* toolsets
+
+### Схема Pipeline для Разных Типов Tools
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    TOOL EXECUTION PIPELINE                               │
+└─────────────────────────────────────────────────────────────────────────┘
+
+Claude decides to call a tool
+         │
+         ▼
+┌─────────────────────────────────────────┐
+│  1. Tool Call from Claude               │
+└─────────────────────────────────────────┘
+         │
+         ├─> tool_name: "update_todo_list" | "edit_file" | "freestyle__*"
+         ├─> tool_input: { ... parameters ... }
+         │
+         ▼
+    ┌────────────┬────────────┬────────────┐
+    │            │            │            │
+    ▼            ▼            ▼            ▼
+ Built-in    Morph Tool   MCP Tools    Unknown
+  Tool                                   │
+    │            │            │           └──> Error
+    │            │            │
+    ▼            ▼            ▼
+┌────────┐  ┌─────────┐  ┌──────────┐
+│ Todo   │  │ Edit    │  │ MCP      │
+│ Tool   │  │ File    │  │ Server   │
+└────────┘  └─────────┘  └──────────┘
+    │            │            │
+    └────────────┴────────────┘
+              │
+              ▼
+┌─────────────────────────────────────────┐
+│  2. Tool Execution                      │
+└─────────────────────────────────────────┘
+         │
+         ├─> Execute with provided parameters
+         ├─> Handle errors
+         │
+         ▼
+┌─────────────────────────────────────────┐
+│  3. Return Result to Agent              │
+└─────────────────────────────────────────┘
+         │
+         └─> result: { ... }
+              │
+              ▼
+┌─────────────────────────────────────────┐
+│  4. Agent Processes Result              │
+│     Continues to next step              │
+└─────────────────────────────────────────┘
+```
+
+### A. Update Todo List Tool
+
+**Промт (description):**
+```
+"Use the update todo list tool to keep track of the tasks you need to do
+to accomplish the user's request. You should update the todo list each time
+you complete an item..."
+```
+
+**Входные данные:**
+```typescript
+{
+  items: Array<{
+    description: string,
+    completed: boolean
+  }>
+}
+```
+
+**Пример вызова:**
+```typescript
+{
+  tool_name: "update_todo_list",
+  tool_input: {
+    items: [
+      { description: "Create placeholder homepage", completed: false },
+      { description: "Build product catalog", completed: false },
+      { description: "Add shopping cart", completed: false }
+    ]
+  }
+}
+```
+
+**Execution:**
+```typescript
+execute: async ({}) => {
+  return {}; // No-op, просто для tracking
+}
+```
+
+**Результат:**
+```typescript
+{} // Пустой объект, tool не выполняет реальных действий
+```
+
+**Назначение:**
+- Tracking прогресса для user visibility
+- Помогает агенту структурировать работу
+- Предоставляет context для последующих шагов
+
+---
+
+### B. Morph Edit File Tool
+
+**Промт (description):**
+```
+"Use this tool to make an edit to an existing file.
+
+This will be read by a less intelligent model, which will quickly apply
+the edit. You should make it clear what the edit is, while also minimizing
+the unchanged code you write..."
+```
+
+**Входные данные:**
+```typescript
+{
+  target_file: string,         // Путь к файлу
+  instructions: string,        // Что делать (1-2 предложения)
+  code_edit: string           // Код изменений с маркерами
+}
+```
+
+**Пример вызова:**
+```typescript
+{
+  tool_name: "edit_file",
+  tool_input: {
+    target_file: "/template/app/page.tsx",
+    instructions: "I'm adding a dark mode toggle button to the header",
+    code_edit: `
+// ... existing code ...
+export default function Home() {
+  const [darkMode, setDarkMode] = useState(false);
+
+  return (
+    <div className={darkMode ? 'dark' : ''}>
+      <button onClick={() => setDarkMode(!darkMode)}>
+        Toggle Dark Mode
+      </button>
+// ... existing code ...
+    `
+  }
+}
+```
+
+**Execution Flow:**
+```
+1. Read target_file через fs.readFile()
+   └─> Get original file content
+
+2. Call Morph API:
+   POST https://api.morphllm.com/v1/chat/completions
+   Model: morph-v3-large
+   Prompt:
+     <instruction>{instructions}</instruction>
+     <code>{original_file_content}</code>
+     <update>{code_edit}</update>
+
+3. Morph model processes:
+   - Понимает инструкцию
+   - Находит места для изменений
+   - Применяет изменения
+   - Возвращает полный обновленный файл
+
+4. Write result через fs.writeFile()
+   └─> Save updated content to target_file
+```
+
+**Результат:**
+```typescript
+{} // Success (или Error если что-то пошло не так)
+```
+
+**Ошибки:**
+- File not found
+- Morph API error
+- File write error
+
+**Особенности:**
+- Использует менее интеллектуальную, но быструю модель
+- Требует четких инструкций от Claude
+- Работает с маркерами `// ... existing code ...`
+
+---
+
+### C. MCP Tools (Freestyle Toolsets)
+
+**Динамически загружаемые из MCP сервера**
+
+#### C.1. Freestyle FS Tools
+
+**read_file:**
+```typescript
+{
+  tool_name: "freestyle__fs__read_file",
+  tool_input: {
+    path: "/template/package.json"
+  }
+}
+```
+**Результат:** Содержимое файла
+
+---
+
+**write_file:**
+```typescript
+{
+  tool_name: "freestyle__fs__write_file",
+  tool_input: {
+    path: "/template/app/products/page.tsx",
+    content: "..." // Full file content
+  }
+}
+```
+**Результат:** `{ success: true }`
+
+---
+
+**list_directory:**
+```typescript
+{
+  tool_name: "freestyle__fs__list_directory",
+  tool_input: {
+    path: "/template/app"
+  }
+}
+```
+**Результат:** Список файлов и директорий
+
+---
+
+#### C.2. Freestyle Git Tools
+
+**git_status:**
+```typescript
+{
+  tool_name: "freestyle__git__status",
+  tool_input: {}
+}
+```
+**Результат:** Git status output
+
+---
+
+**git_commit:**
+```typescript
+{
+  tool_name: "freestyle__git__commit",
+  tool_input: {
+    message: "Add product catalog page"
+  }
+}
+```
+**Результат:** Commit hash и message
+
+---
+
+**git_diff:**
+```typescript
+{
+  tool_name: "freestyle__git__diff",
+  tool_input: {
+    cached: false  // или true для staged changes
+  }
+}
+```
+**Результат:** Diff output
+
+---
+
+#### C.3. Freestyle NPM Tools
+
+**npm_lint:**
+```typescript
+{
+  tool_name: "freestyle__npm__lint",
+  tool_input: {}
+}
+```
+**Результат:** Lint output (errors, warnings)
+
+**Особенность:** SYSTEM_MESSAGE рекомендует частое использование
+
+---
+
+**npm_install:**
+```typescript
+{
+  tool_name: "freestyle__npm__install",
+  tool_input: {
+    packages: ["@radix-ui/react-dialog"]  // optional
+  }
+}
+```
+**Результат:** Install output
+
+---
+
+#### C.4. Freestyle Exec Tools
+
+**execute_command:**
+```typescript
+{
+  tool_name: "freestyle__exec__execute",
+  tool_input: {
+    command: "curl http://localhost:3000",
+    timeout: 5000
+  }
+}
+```
+**Результат:** Command output
+
+**Использование из SYSTEM_MESSAGE:**
+```
+"Before you ever ask the user to try something, try curling the page
+yourself to ensure it's not just an error page."
+```
+
+---
+
+### Tool Selection Logic
+
+**Как Claude выбирает инструмент:**
+
+1. **Анализ задачи:**
+   - Что нужно сделать?
+   - Какие файлы затронуты?
+   - Нужно ли читать существующий код?
+
+2. **Выбор на основе описания:**
+   - edit_file: для точечных изменений существующих файлов
+   - write_file: для создания новых файлов или полной перезаписи
+   - read_file: для чтения перед изменением
+   - git_commit: после завершения задачи (из SYSTEM_MESSAGE)
+   - npm_lint: часто для проверки ошибок (из SYSTEM_MESSAGE)
+
+3. **Множественные вызовы:**
+   Claude может вызвать несколько tools в одном шаге:
+   ```
+   1. read_file (понять структуру)
+   2. edit_file (внести изменения)
+   3. update_todo_list (обновить прогресс)
+   ```
+
+---
+
+### Error Handling в Tools
+
+**Tool Errors возвращаются к Claude:**
+```typescript
+{
+  error: "File not found: /template/invalid.tsx",
+  tool_name: "freestyle__fs__read_file"
+}
+```
+
+**Claude обрабатывает ошибку:**
+- Пробует альтернативный подход
+- Сообщает пользователю о проблеме
+- Корректирует свой план
+
+**Пример:**
+```
+Tool Call: read_file("/template/components/Button.tsx")
+Tool Error: "File not found"
+
+Claude Response:
+"I see the Button component doesn't exist yet. Let me create it..."
+
+Tool Call: write_file("/template/components/Button.tsx", ...)
+```
+
+---
+
+## 5. Итоговая Архитектура Всех Пайплайнов
+
+### Complete Flow Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                  ADORABLE AI AGENT ARCHITECTURE                          │
+└─────────────────────────────────────────────────────────────────────────┘
+
+
+USER INTERACTION LAYER
+══════════════════════════════════════════════════════════════════════════
+
+┌──────────────┐           ┌──────────────┐           ┌──────────────┐
+│ Landing Page │──────────>│  Create App  │──────────>│  Chat UI     │
+│              │           │   Pipeline   │           │              │
+│ - Examples   │           │              │           │ - Messages   │
+│ - Input      │           │ 1. Auth      │           │ - Streaming  │
+│ - Template   │           │ 2. Git Repo  │           │ - Resume     │
+│              │           │ 3. Dev Server│           │              │
+└──────────────┘           │ 4. Database  │           └──────────────┘
+                           │ 5. Memory    │                  │
+                           │ 6. AI Stream │                  │
+                           └──────────────┘                  │
+                                  │                          │
+                                  └──────────┬───────────────┘
+                                             ▼
+
+API LAYER
+══════════════════════════════════════════════════════════════════════════
+
+                              ┌──────────────────┐
+                              │  /api/chat       │
+                              │  (POST)          │
+                              │                  │
+                              │ 1. Validate      │
+                              │ 2. Get App       │
+                              │ 3. Stop Old      │
+                              │    Stream        │
+                              │ 4. Dev Server    │
+                              │ 5. Send Message  │
+                              └──────────────────┘
+                                       │
+                                       ▼
+
+SERVICE LAYER
+══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│                     Stream Manager                                       │
+│                                                                          │
+│  - Abort Controller Setup                                               │
+│  - Redis Pub/Sub for Abort Events                                       │
+│  - Keep-Alive Management (5s intervals)                                 │
+│  - Lifecycle Handlers (start, finish, error)                            │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                     AI Service                                           │
+│                                                                          │
+│  1. Create MCP Client                                                   │
+│  2. Load MCP Toolsets                                                   │
+│  3. Save User Message to Memory                                         │
+│  4. Create MessageList                                                  │
+│  5. Start Agent Stream                                                  │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+
+AGENT LAYER
+══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│                     BuilderAgent                                         │
+│                                                                          │
+│  Model: claude-3-7-sonnet-20250219                                      │
+│  Instructions: SYSTEM_MESSAGE                                           │
+│  Memory: PostgreSQL + PgVector (last 1000 messages)                     │
+│                                                                          │
+│  ┌───────────────────────────────────────────────────────────────────┐  │
+│  │  AGENT PROCESSING LOOP (max 100 steps)                           │  │
+│  │                                                                   │  │
+│  │  For each step:                                                  │  │
+│  │  1. Load Memory Context                                          │  │
+│  │  2. Prepare Full Prompt (System + Memory + Current)              │  │
+│  │  3. Send to Claude API                                           │  │
+│  │  4. Receive Response (Text and/or Tool Calls)                    │  │
+│  │  5. Execute Tools if needed                                      │  │
+│  │  6. Process Results                                              │  │
+│  │  7. Check if finished or continue                                │  │
+│  └───────────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+
+TOOLS LAYER
+══════════════════════════════════════════════════════════════════════════
+
+┌──────────────┐   ┌──────────────┐   ┌─────────────────────────────────┐
+│ Built-in     │   │ Morph        │   │ MCP Toolsets                    │
+│ Tools        │   │ Tool         │   │ (Dynamic from Dev Server)       │
+│              │   │              │   │                                 │
+│ - update_    │   │ - edit_file  │   │ - freestyle__fs                 │
+│   todo_list  │   │              │   │   • read_file                   │
+│              │   │ Uses:        │   │   • write_file                  │
+│              │   │ morph-v3-    │   │   • list_directory              │
+│              │   │ large        │   │                                 │
+│              │   │              │   │ - freestyle__git                │
+│              │   │              │   │   • status, commit, diff        │
+│              │   │              │   │                                 │
+│              │   │              │   │ - freestyle__npm                │
+│              │   │              │   │   • install, run, lint          │
+│              │   │              │   │                                 │
+│              │   │              │   │ - freestyle__exec               │
+│              │   │              │   │   • execute_command             │
+└──────────────┘   └──────────────┘   └─────────────────────────────────┘
+                            │
+                            ▼
+
+INFRASTRUCTURE LAYER
+══════════════════════════════════════════════════════════════════════════
+
+┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
+│ PostgreSQL   │  │ Redis        │  │ Freestyle    │  │ Anthropic    │
+│              │  │              │  │ Dev Server   │  │ API          │
+│ - Apps       │  │ - Stream     │  │              │  │              │
+│ - AppUsers   │  │   State      │  │ - MCP Server │  │ - Claude 3.7 │
+│ - Messages   │  │ - Pub/Sub    │  │ - Git Repo   │  │   Sonnet     │
+│ - Threads    │  │ - Keep-Alive │  │ - Filesystem │  │              │
+│ - Vectors    │  │              │  │              │  │              │
+└──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘
+
+
+PROMPTS FLOW THROUGH SYSTEM
+══════════════════════════════════════════════════════════════════════════
+
+User Input Example Prompts (Landing Page)
+    ↓
+User Message (Chat UI)
+    ↓
+SYSTEM_MESSAGE (automatically added)
+    ↓
+Memory Context (loaded from PostgreSQL)
+    ↓
+Combined Prompt → Claude API
+    ↓
+Tool Descriptions (when selecting tools)
+    ↓
+Tool Results
+    ↓
+Next Iteration Prompt (with tool results)
+    ↓
+... Loop continues ...
+    ↓
+Final Response → User
+
+
+DATA FLOW SUMMARY
+══════════════════════════════════════════════════════════════════════════
+
+1. User Input → Chat API
+2. Chat API → Stream Manager
+3. Stream Manager → AI Service
+4. AI Service → BuilderAgent
+5. BuilderAgent → Claude API (with SYSTEM_MESSAGE + Memory)
+6. Claude API → Tool Calls
+7. Tools → Execute (Morph/MCP/Built-in)
+8. Tool Results → BuilderAgent
+9. BuilderAgent → Next Step or Finish
+10. Streaming Response → Client (SSE)
+11. Messages → PostgreSQL Memory
+12. Stream State → Redis
+
+
+KEY CONFIGURATION VALUES
+══════════════════════════════════════════════════════════════════════════
+
+- maxSteps: 100
+- maxOutputTokens: 64000
+- lastMessages in Memory: 1000
+- Redis Stream State TTL: 15 seconds
+- Keep-Alive Interval: 5 seconds
+- Wait for Stream Stop: 60 seconds (max)
+```
+
+---
+
+## Резюме
+
+### Основные Пайплайны
+
+1. **Create App Pipeline**
+   - Создание нового приложения от нуля
+   - Git repo → Dev server → Database → Memory → AI stream
+
+2. **Chat Pipeline**
+   - Обработка пользовательских сообщений
+   - Concurrency control → Dev server → Streaming
+
+3. **AI Agent Execution Pipeline**
+   - Внутренняя работа агента
+   - Memory → Prompt → Claude → Tools → Loop
+
+4. **Tool Execution Pipeline**
+   - Выполнение различных инструментов
+   - Built-in → Morph → MCP
+
+### Ключевые Промты
+
+1. **SYSTEM_MESSAGE:** Базовые инструкции для агента
+2. **Tool Descriptions:** Как использовать каждый инструмент
+3. **Memory Context:** История разговора
+4. **User Messages:** Текущие запросы
+
+### Поток Данных
+
+```
+User → API → Stream Manager → AI Service → Agent → Claude API
+                                                        ↓
+                                                      Tools
+                                                        ↓
+Memory ← Messages ← Results ← Tool Execution
+```
+
+### Инфраструктура
+
+- **PostgreSQL:** Постоянное хранилище (apps, messages, threads)
+- **Redis:** Временное состояние (streams, pub/sub)
+- **Freestyle:** Dev server, git, MCP
+- **Anthropic:** Claude AI модель
+
+---
+
+*Документация создана: 2025-11-13*
+*Все пайплайны описаны и задокументированы*
